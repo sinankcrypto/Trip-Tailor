@@ -56,7 +56,7 @@ class ChatMessagesAPIView(APIView):
 
     def get(self, request, id):
         user = request.user
-        session = ChatRepository.get_session_by_id_and_user(id, user)
+        session = ChatRepository.get_session_for_user_or_agency(id, user)
         messages = ChatRepository.get_recent_messages(session)
         ChatRepository.mark_messages_as_read(session, request.user)
         serializer = MessageSerializer(messages, many=True, context={"request": request})
