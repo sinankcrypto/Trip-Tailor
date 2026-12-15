@@ -42,3 +42,10 @@ export const createCheckoutSession = async (bookingId) => {
   
   return res.data
 }
+
+export const retryPayment = async (bookingId) => {
+  const res = await apiClient.post(`/payments/retry-payment/`, {
+    booking_id: bookingId,
+  });
+  return res.data;
+};

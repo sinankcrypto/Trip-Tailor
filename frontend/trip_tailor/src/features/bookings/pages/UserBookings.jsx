@@ -2,12 +2,14 @@ import React, { useState } from "react";
 import toast from "react-hot-toast";
 import { useGetUserBookings } from "../hooks/useGetUserBookings";
 import { useCancelBooking } from "../hooks/useCancelBooking";
+import { useRetryPayment } from "../hooks/useRetryPayment";
 import ConfirmModal from "../../../components/ConfirmModal";
 import { useNavigate } from "react-router-dom";
 
 const UserBookingsPage = () => {
   const { bookings, loading, error, pagination, setParams, refetch } = useGetUserBookings();
   const { handleCancel, loading: cancelLoading } = useCancelBooking();
+  const { handleRetryPayment, retryingId } = useRetryPayment();
   const navigate = useNavigate();
 
   const [showModal, setShowModal] = useState(false);
@@ -148,6 +150,18 @@ const UserBookingsPage = () => {
             </div>
 
             <div className="flex space-x-2">
+              {b.booking_status === "ACTIVE" &&
+                b.payment_method === "ONLINE" &&
+                (b.payment_status === "FAILED" || b.payment_status === "PENDING") && (
+                  <button
+                    disabled={retryingId === b.id}
+                    onClick={() => handleRetryPayment(b.id)}
+                    className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50 transition"
+                  >
+                    {retryingId === b.id ? "Redirecting..." : "Retry Payment"}
+                  </button>
+                )}
+
               <button
                 className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm hover:bg-indigo-700"
                 onClick={() => navigate(`/user/bookings/${b.id}`)}

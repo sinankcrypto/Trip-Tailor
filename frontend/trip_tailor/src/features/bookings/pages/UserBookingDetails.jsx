@@ -3,12 +3,14 @@ import { Loader2, Star } from "lucide-react";
 import { useState } from "react";
 import { useGetBooking } from "../hooks/useGetBooking";
 import useAddReview from "../hooks/useAddReview";
+import { useRetryPayment } from "../hooks/useRetryPayment";
 
 const UserBookingDetailsPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
 
   const { booking, loading, error } = useGetBooking(id);
+  const { handleRetryPayment, retryingId } = useRetryPayment();
 
   // Review state
   const [rating, setRating] = useState(0);
@@ -117,6 +119,8 @@ const UserBookingDetailsPage = () => {
                 className={`font-semibold ${
                   booking.payment_status?.toLowerCase() === "paid"
                     ? "text-green-600"
+                    : booking.payment_status?.toLowerCase() === "failed"
+                    ? "text-red-600"
                     : "text-yellow-600"
                 }`}
               >
@@ -131,6 +135,21 @@ const UserBookingDetailsPage = () => {
               {new Date(booking.date).toLocaleDateString()}
             </p>
           </div>
+
+          {booking.booking_status === "ACTIVE" &&
+            booking.payment_method === "ONLINE" &&
+            (booking.payment_status === "FAILED" ||
+              booking.payment_status === "PENDING") && (
+              <div className="pt-2">
+                <button
+                  onClick={() => handleRetryPayment(booking.id)}
+                  disabled={retryingId === booking.id}
+                  className="px-6 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 transition font-medium"
+                >
+                  {retryingId === booking.id ? "Redirecting..." : "Retry Payment"}
+                </button>
+              </div>
+            )}
         </div>
       </div>
 
