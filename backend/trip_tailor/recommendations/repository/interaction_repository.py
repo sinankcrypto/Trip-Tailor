@@ -24,7 +24,6 @@ class InteractionRepository:
             package=package,
             metadata=metadata or {}
         )
-        return None
     
     @staticmethod
     def recent_by_user(user, limit=50):

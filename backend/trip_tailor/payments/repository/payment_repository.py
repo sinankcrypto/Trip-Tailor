@@ -1,14 +1,14 @@
 import stripe
 
 from django.conf import settings
+from django.db import transaction
+from django.db.models import Sum, Avg
+from django.db.models.functions import Coalesce
 from admin_app.models import PlatformFee
-from ..models import Transaction,Refund
+from ..models import Transaction, Refund
 from bookings.repositories.booking_repository import BookingRepository
 from bookings.models import Booking
 from core.constants import PaymentStatus, RefundStatus
-from django.db.models import Sum, Avg
-from django.db.models.functions import Coalesce
-from core.constants import PaymentStatus
 
 class PaymentRepository:
 
@@ -57,6 +57,10 @@ class PaymentRepository:
         platform_fee = int(fee)
         total_amount = int(amount)
 
+        from datetime import datetime, timedelta, timezone
+
+        expires_at = int((datetime.now(timezone.utc) + timedelta(minutes=30)).timestamp() )
+
         session = stripe.checkout.Session.create(
             payment_method_types=["card"],
             mode="payment",
@@ -86,6 +90,7 @@ class PaymentRepository:
                 "agency_id":agency.id,
                 "platform_fee":platform_fee,
             },
+            expires_at=expires_at,
         )
         booking = BookingRepository.get_by_id(booking_id)
 
@@ -101,6 +106,44 @@ class PaymentRepository:
         )
 
         return session.url
+
+    @staticmethod
+    def retry_checkout_session(booking, user):
+        """
+        Cancel any prior pending transactions for this booking, reset failed
+        booking payment status to pending, and create a fresh Stripe checkout session.
+        """
+        if Transaction.objects.filter(
+            booking=booking, status=Transaction.Status.COMPLETED
+        ).exists():
+            raise ValueError("Payment has already been completed for this booking")
+
+        pending_session_ids = list(
+            Transaction.objects.filter(
+                booking=booking, status=Transaction.Status.PENDING
+            ).values_list("stripe_session_id", flat=True)
+        )
+
+        with transaction.atomic():
+            Transaction.objects.filter(
+                booking=booking, status=Transaction.Status.PENDING
+            ).update(status=Transaction.Status.CANCELLED)
+
+            if booking.payment_status == PaymentStatus.FAILED:
+                BookingRepository.update_payment_status(booking, PaymentStatus.PENDING)
+
+            session_url = PaymentRepository.create_checkout_session(
+                booking.id, user, booking.agency, booking.amount
+            )
+
+        for session_id in pending_session_ids:
+            if session_id:
+                try:
+                    stripe.checkout.Session.expire(session_id)
+                except Exception:
+                    pass
+
+        return session_url
 
     @staticmethod
     def list_transactions_for_admin(filters=None, ordering="-created_at"):
