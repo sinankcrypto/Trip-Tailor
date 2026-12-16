@@ -86,16 +86,20 @@ class ChatRepository:
             .order_by("-last_message_time")
 
     @staticmethod
-    def get_session_for_user_or_agency(package_id, user):
+    def get_session_for_user_or_agency(id, user):
         """
         Get chat session for a package if user is either:
         - The customer (user)
         - OR the agency owner
         """
+        if user.is_agency:
+            query = Q(package__agency__user=user)
+        else:
+            query = Q(user=user)
+
         return get_object_or_404(
-            ChatSession,
-            package_id,
-            Q(user=user) | Q(package__agency=user.agency_profile)
+            ChatSession.objects.filter(query),
+            pk=id
         )
     
     @staticmethod

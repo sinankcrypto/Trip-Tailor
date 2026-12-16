@@ -24,7 +24,7 @@ from agency_app.permissions import IsVerifiedAgency
 from .serializers import PaymentSettingsStatusSerializer, TransactionSerializer
 from bookings.repositories.booking_repository import BookingRepository
 
-from core.constants import TransactionStatus, PaymentStatus
+from core.constants import TransactionStatus, PaymentStatus, BookingStatus, PaymentMethod
 from .handlers.refund_handler import handle_refund_updated
 
 import stripe
@@ -117,6 +117,37 @@ def stripe_webhook(request):
         refund_data = event["data"]["object"]
         handle_refund_updated(refund_data)
 
+    elif event["type"] == "checkout.session.expired":
+        session = event["data"]["object"]
+
+        session_id = session.get("id")
+
+        txn = PaymentRepository.get_transaction_by_session_id(session_id)
+
+        if not txn:
+            logger.error(
+                f"Transaction not found for expired session {session_id}"
+            )
+            return HttpResponse(status=200)
+
+        if txn.status in (TransactionStatus.COMPLETED, TransactionStatus.CANCELLED):
+            logger.warning(
+                f"Transaction {txn.id} is already {txn.status}. Ignoring expiration."
+            )
+            return HttpResponse(status=200)
+
+        booking = BookingRepository.get_by_id(txn.booking_id)
+
+        if booking:
+            with transaction.atomic():
+                PaymentRepository.update_transaction_status(
+                    txn, TransactionStatus.FAILED
+                )
+                BookingRepository.update_payment_status(
+                    booking, PaymentStatus.FAILED
+                )
+
+        return HttpResponse(status=200)
     else:
         logger.info(f"Unhandled event type: {event['type']}")
 
@@ -149,6 +180,60 @@ class CreateCheckoutSessionView(APIView):
         except Exception as e:
             logger.error({"error":str(e)})
             return Response({"error":str(e)}, status=400)
+
+
+class RetryPaymentView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        """
+        Retry payment for a booking whose payment is pending or failed.
+        """
+        booking_id = request.data.get("booking_id")
+        if not booking_id:
+            return Response({"error": "booking_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        booking = BookingRepository.get_by_id(booking_id)
+        if not booking:
+            logger.error("Booking not found for retry payment: %s", booking_id)
+            return Response({"error": "Booking not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        if booking.user != request.user:
+            return Response(
+                {"error": "You do not have permission to retry payment for this booking"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if booking.booking_status != BookingStatus.ACTIVE:
+            return Response(
+                {"error": "Payment can only be retried for active bookings"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if booking.payment_method != PaymentMethod.ONLINE:
+            return Response(
+                {"error": "Retry payment is only available for online payments"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if booking.payment_status not in (PaymentStatus.PENDING, PaymentStatus.FAILED):
+            return Response(
+                {"error": "Payment can only be retried for pending or failed bookings"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not booking.agency or not booking.agency.stripe_account_id:
+            return Response(
+                {"error": "The agency is not accepting online payment as of now"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            session_url = PaymentRepository.retry_checkout_session(booking, request.user)
+            return Response({"checkout_url": session_url}, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.error("Retry payment failed for booking %s: %s", booking_id, str(e))
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
 class AgencyPaymentSettingsView(APIView):
     permission_classes = [IsVerifiedAgency]
